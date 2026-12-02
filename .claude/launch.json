@@ -1,0 +1,11 @@
+{
+	"version": "0.0.1",
+	"configurations": [
+		{
+			"name": "readme-preview",
+			"runtimeExecutable": "node",
+			"runtimeArgs": ["scripts/preview.mjs"],
+			"port": 4173
+		}
+	]
+}

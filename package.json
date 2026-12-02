@@ -1,0 +1,12 @@
+{
+	"name": "iamp5-profile",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "node scripts/build.mjs",
+		"preview": "node scripts/preview.mjs"
+	},
+	"devDependencies": {
+		"opentype.js": "1.3.4"
+	}
+}
