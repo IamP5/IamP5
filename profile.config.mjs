@@ -6,11 +6,11 @@ const repo = (name) => `https://github.com/IamP5/${name}`
 export const profile = {
 	handle: 'IamP5',
 	name: 'Bruno Dominicheli',
-	eyebrow: 'Fullstack Software Engineer  ·  São Paulo, Brazil',
+	eyebrow: 'Software Engineer  ·  São Paulo, Brazil',
 	// [text, 1] marks the words drawn in the foreground color.
 	lede: [
 		[['I build '], ['product software', 1], [' and the tools that run '], ['AI coding agents', 1], ['.']],
-		[['Fullstack engineer at '], ['Bradesco', 1], ['. Bass player in '], ['Jardim Depressa', 1], ['.']],
+		[['Software engineer at '], ['Bradesco', 1], ['. Bass player in '], ['Jardim Depressa', 1], ['.']],
 	],
 	now: ['spec-sync', 'tubamp', 'sandbox-poc'],
 	stack: [
@@ -62,7 +62,7 @@ export const profile = {
 		},
 	],
 	career: {
-		role: 'Fullstack Software Engineer',
+		role: 'Software Engineer',
 		facts: [
 			['Company', 'Bradesco'],
 			['Studying', 'FIAP'],

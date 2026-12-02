@@ -2,6 +2,8 @@
 // GitHub's own Markdown API renders and sanitizes the HTML. The SVGs go out with the
 // Content-Security-Policy that raw.githubusercontent.com sends, so an SVG that works
 // here works on GitHub. Open /?theme=light for the light variants and /?w=343 for a phone.
+// /seek?t=5.9&names=roll-a-dark,roll-b-dark freezes those assets 5.9 seconds into their
+// animations, to check one frame or how two cards line up in time.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -21,8 +23,18 @@ function render(theme) {
 createServer((req, res) => {
 	const url = new URL(req.url, `http://localhost:${PORT}`)
 	if (url.pathname.startsWith('/assets/') && /^\/assets\/[\w-]+\.svg$/.test(url.pathname)) {
-		res.writeHead(200, { 'content-type': 'image/svg+xml', 'content-security-policy': RAW_CSP, 'cache-control': 'no-store' })
+		// The seek page scripts the SVG's animations, which the sandbox in GitHub's CSP forbids.
+		const headers = url.searchParams.has('seekable') ? {} : { 'content-security-policy': RAW_CSP }
+		res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store', ...headers })
 		return res.end(readFileSync(here(`..${url.pathname}`)))
+	}
+	if (url.pathname === '/seek') {
+		const names = (url.searchParams.get('names') ?? '').split(',').filter((name) => /^[\w-]+$/.test(name))
+		const bg = names.some((name) => name.endsWith('-light')) ? page.light.bg : page.dark.bg
+		res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+		return res.end(`<!doctype html><meta charset="utf-8"><title>Seek</title><body style="margin:0;padding:16px;background:${bg}">` +
+			names.map((name) => `<iframe src="/assets/${name}.svg?seekable" style="border:0;width:412px;height:270px"></iframe>`).join(' ') +
+			`<script>const t=${Number(url.searchParams.get('t')) || 0}*1000;for(const f of document.querySelectorAll('iframe'))f.onload=()=>{for(const a of f.contentDocument.getAnimations()){a.pause();a.currentTime=t}}</script>`)
 	}
 	if (url.pathname !== '/') return res.writeHead(404).end()
 	const theme = url.searchParams.get('theme') === 'light' ? 'light' : 'dark'

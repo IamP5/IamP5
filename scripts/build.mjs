@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { profile } from '../profile.config.mjs'
 import { art } from './art.mjs'
 import { brandPaths, here, layout, pluckFrames, r, rich, svg, text, themes, width } from './lib.mjs'
@@ -314,17 +314,150 @@ function bandTab(t) {
 	})
 }
 
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
+
+// contributions.json is the calendar GitHub draws on the profile. `npm run sync` refreshes it.
+function readYear() {
+	const { total, weeks: raw } = JSON.parse(readFileSync(here('../contributions.json'), 'utf8'))
+	const weeks = raw.map((week) => week.map(([date, count]) => ({ date: new Date(date), count })))
+	const days = weeks.flat()
+	let streak = 0
+	let run = 0
+	for (const d of days) streak = Math.max(streak, (run = d.count ? run + 1 : 0))
+	return {
+		total: total.toLocaleString('en-US'),
+		weeks,
+		sums: weeks.map((week) => week.reduce((sum, d) => sum + d.count, 0)),
+		active: days.filter((d) => d.count).length,
+		streak,
+		best: Math.max(...days.map((d) => d.count)),
+	}
+}
+const year = readYear()
+const rollLabel = `${year.total} contributions in the last year, drawn as a piano roll. ${year.active} active days. Longest streak, ${year.streak} days. Best day, ${year.best}.`
+
+const pulseFrames = (name, hits, rest, on, len) =>
+	`@keyframes ${name}{0%{${rest}}${hits.map((p) => `${r(p - 0.02)}%{${rest}}${r(p)}%{${on}}${r(p + len)}%{${rest}}`).join('')}100%{${rest}}}`
+
+// The contribution calendar as a piano roll on two cards, one per half of the year.
+// A week is a column and a weekday is a key. A playhead plays side A, then side B. Each
+// day lights when the playhead reaches it, its key flashes, and the week's total rings
+// in the lane below. Both cards run on one clock, so the playhead leaves A as it enters B.
+function rollSide(t, side) {
+	const { sums } = year
+	const half = Math.ceil(year.weeks.length / 2)
+	const first = side * half
+	const weeks = year.weeks.slice(first, first + half)
+	const left = 26
+	const right = 386
+	const gx = 58
+	const gy = 124
+	const gap = 2.6
+	const cell = (right - gx - gap * (half - 1)) / half
+	const pitch = cell + gap
+	const base = 244
+	const lane = 28
+	const period = 20
+	const beat = 0.19
+	const at = (w) => ((0.8 + (first + w) * beat) / period) * 100
+	// Log brightness. GitHub's quartile levels put all but a few days in the lowest one,
+	// because the best day is far above the rest.
+	const alpha = (count) => r(0.25 + 0.75 * (Math.log1p(count) / Math.log1p(year.best)))
+	const box = `width="${r(cell)}" height="${r(cell)}" rx="2.2"`
+
+	const cells = weeks.map((week, w) => week.map((d) => {
+		const pos = `x="${r(gx + w * pitch)}" y="${r(gy + d.date.getUTCDay() * pitch)}"`
+		if (!d.count) return `<rect ${pos} ${box} fill="${t.raised}"/>`
+		// The ghost keeps the calendar readable before the playhead has lit the day.
+		return `<rect ${pos} ${box} fill="${t.accent}" fill-opacity="${r(alpha(d.count) * 0.3)}"/><rect class="n w${w}" ${pos} ${box} fill="${t.accent}" fill-opacity="${alpha(d.count)}"/>`
+	}).join('')).join('')
+
+	// Square-root heights: one week holds a fifth of the year, and a linear lane would flatten the rest.
+	const peak = Math.max(...sums)
+	const stems = weeks.map((_, w) => {
+		const sum = sums[first + w]
+		if (!sum) return ''
+		const cx = r(gx + w * pitch + cell / 2)
+		const top = r(base - 4 - (lane - 4) * Math.sqrt(sum / peak))
+		const stem = (color) => `<path stroke="${color}" stroke-width="2" d="M${cx} ${base}V${top}"/><circle cx="${cx}" cy="${top}" r="2.5" fill="${color}"/>`
+		return `<g opacity=".5">${stem(t.faint)}</g><g class="v w${w}">${stem(t.accent)}</g>`
+	}).join('')
+
+	const keyY = (d) => gy + d * pitch - gap / 2
+	const sharp = t.name === 'dark' ? '#0a0a0a' : t.fg
+	const keys =
+		Array.from({ length: 7 }, (_, d) => `<rect class="k${d}" x="${left + 0.5}" y="${r(keyY(d) + 0.5)}" width="23" height="${r(pitch - 1)}" rx="2" fill="${t.raised}" stroke="${t.line}"/>`).join('') +
+		[1, 2, 3, 5, 6].map((d) => `<rect x="${left + 0.5}" y="${r(keyY(d) - 3)}" width="14" height="6" rx="1.5" fill="${sharp}" stroke="${t.line}"/>`).join('')
+	const keyHits = (d) => weeks.flatMap((week, w) => (week.some((day) => day.count && day.date.getUTCDay() === d) ? [at(w)] : []))
+
+	const months = weeks.flatMap((week, w) => {
+		const month = week[0].date.getUTCMonth()
+		const before = w === 0 ? year.weeks[first - 1] : weeks[w - 1]
+		const starts = before ? before[0].date.getUTCMonth() !== month : weeks[3][0].date.getUTCMonth() === month
+		if (!starts) return []
+		const x = r(gx + w * pitch)
+		return [`<path stroke="${t.line}" d="M${x + 0.5} 112v5"/>` + text(MONTHS[month], { font: 'mono', size: 9, tracking: 0.08, fill: t.faint, x, y: 107 })]
+	}).join('')
+
+	const stamp = (d) => `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`
+	const stat = ([label, value], i) =>
+		kicker(label, t, { x: left + i * 126, y: 70, size: 9.5 }) + text(value, { font: 'medium', size: 15, fill: t.fg, x: left + i * 126, y: 90 })
+	const big = { font: 'medium', size: 30, tracking: -0.03 }
+	const head = side === 0
+		? dot(t, left + 3, 39) + kicker('Side A', t, { x: left + 14 }) +
+			text(year.total, { ...big, fill: t.fg, x: left - 1, y: 90 }) +
+			text('contributions in the last year', { font: 'sans', size: 13, fill: t.muted, x: r(left + width(year.total, big) + 9), y: 90, max: 250 })
+		: kicker('Side B', t, { x: left }) +
+			[['Active days', `${year.active}`], ['Longest streak', `${year.streak} days`], ['Best day', `${year.best}`]].map(stat).join('')
+
+	const from = r(-pitch)
+	const to = r(weeks.length * pitch)
+	const start = r(at(-1))
+	const end = r(at(weeks.length))
+
+	return shell(t, {
+		label: side === 0 ? rollLabel : 'Side B of the piano roll, the second half of the year.',
+		css: `
+			.n,.v{transform-box:fill-box;animation-duration:${period}s;animation-iteration-count:infinite}
+			.n{transform-origin:center}
+			.v{transform-origin:50% 100%}
+			.ph{animation:ph ${period}s linear infinite}
+			${weeks.map((_, w) => (sums[first + w] ? `.w${w}{animation-name:w${w}}@keyframes w${w}{0%,${r(at(w) - 0.02)}%{opacity:0}${r(at(w))}%{opacity:1;transform:scale(1.5)}${r(at(w) + 2.2)}%{transform:scale(1)}90%{opacity:1}95%,100%{opacity:0}}` : '')).join('')}
+			${Array.from({ length: 7 }, (_, d) => (keyHits(d).length ? `.k${d}{animation:k${d} ${period}s infinite}${pulseFrames(`k${d}`, keyHits(d), `fill:${t.raised}`, `fill:${t.accent}`, 1)}` : '')).join('')}
+			@keyframes ph{0%,${r(start - 2)}%{transform:translateX(${from}px);opacity:0}${start}%{transform:translateX(${from}px);opacity:1}${end}%{transform:translateX(${to}px);opacity:1}${r(end + 2)}%,100%{transform:translateX(${to}px);opacity:0}}
+			${side === 0 ? PING : ''}`,
+		body:
+			`<linearGradient id="g"><stop stop-color="${t.coral}" stop-opacity="0"/><stop offset="1" stop-color="${t.coral}" stop-opacity=".2"/></linearGradient>` +
+			`<clipPath id="c"><rect x="${gx - 5}" y="100" width="${right - gx + 10}" height="${base - 98}"/></clipPath>` +
+			head +
+			kicker(`${stamp(weeks[0][0].date)} to ${stamp(weeks.at(-1).at(-1).date)}`, t, { x: right, anchor: 'end' }) +
+			months +
+			keys +
+			text('WEEK', { font: 'mono', size: 8, tracking: 0.08, fill: t.faint, x: left, y: base }) +
+			`<path stroke="${t.line}" d="M${gx} ${base + 0.5}H${right}"/>` +
+			cells +
+			stems +
+			`<g clip-path="url(#c)"><g transform="translate(${gx} 0)"><g class="ph" opacity="0">` +
+			`<rect x="-44" y="${gy - 5}" width="44" height="${base - gy + 5}" fill="url(#g)"/>` +
+			`<path stroke="${t.coral}" stroke-width="1.5" stroke-linecap="round" d="M0 118V${base}"/>` +
+			`<path fill="${t.coral}" d="M-4.5 111h9l-4.5 6z"/></g></g></g>`,
+	})
+}
+
 const assets = {
 	hero,
 	marquee,
-	work: (t) => section(t, { index: '01', title: 'Selected work', note: `${profile.projects.length} pinned` }),
+	work: (t) => section(t, { index: '01', title: 'Selected work', note: `${profile.projects.length} projects` }),
 	path: (t) => section(t, { index: '02', title: 'Path', note: 'Now and how I got here' }),
-	offstage: (t) => section(t, { index: '03', title: 'Off the clock', note: 'Jardim Depressa' }),
+	tempo: (t) => section(t, { index: '03', title: 'Tempo', note: 'A year, played as a track' }),
+	offstage: (t) => section(t, { index: '04', title: 'Off the clock', note: 'Jardim Depressa' }),
 	...Object.fromEntries(profile.projects.map((p) => [`card-${p.art}`, (t) => card(t, p)])),
 	now,
 	timeline,
 	'band-info': bandInfo,
 	'band-tab': bandTab,
+	'roll-a': (t) => rollSide(t, 0),
+	'roll-b': (t) => rollSide(t, 1),
 }
 
 rmSync(here('../assets'), { recursive: true, force: true })
@@ -349,7 +482,7 @@ const grid = (tiles) => `<p align="center">\n${tiles.join('\n')}\n</p>`
 const lede = profile.lede.map((line) => line.map(([s]) => s).join('')).join(' ')
 const { career, band } = profile
 
-const readme = `<!-- Generated by scripts/build.mjs from profile.config.mjs. Edit those, then run npm run build. -->
+const readme = `<!-- Generated by scripts/build.mjs from profile.config.mjs and contributions.json. Edit the config, or run npm run sync for a fresh calendar, then run npm run build. -->
 
 ${full('hero', `${profile.name}. ${profile.eyebrow.replace(/\s+·\s+/, ', ')}. ${lede}`)}
 ${full('marquee', `Stack: ${profile.stack.join(', ')}.`)}
@@ -363,6 +496,13 @@ ${full('path', 'Path')}
 ${grid([
 	tile('now', `Now: ${career.role}. ${career.facts.map(([key, value]) => `${key}: ${value}`).join('. ')}.`),
 	tile('timeline', `${career.source}, ${career.span}: ${career.years.map((c) => `${c.year}, ${c.title} (${c.detail})`).join('. ')}.`),
+])}
+
+${full('tempo', 'Tempo')}
+
+${grid([
+	tile('roll-a', rollLabel),
+	tile('roll-b', 'Side B of the piano roll, the second half of the year.'),
 ])}
 
 ${full('offstage', 'Off the clock')}
